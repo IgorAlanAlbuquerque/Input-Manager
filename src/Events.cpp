@@ -2,6 +2,7 @@
 #include "logger.h" 
 #include "Settings.h"
 #include "MotionTest.h"
+#include "InputLogic/ButtonEdge.h"
 #include <optional>
 #include <ranges>
 
@@ -1357,12 +1358,19 @@ namespace PluginLogic {
                 auto* buttonEvent = static_cast<RE::ButtonEvent*>(e);
                 uint32_t id = GetUnifiedKeyCode(buttonEvent);
                 auto& state = _keyStates[id];
+                // Borda do evento (002): a soltura é "valor <= 0 com a tecla
+                // pressionada", mesmo com tempo segurado 0 (pressão de um
+                // único frame), caso em que IsUp() seria falso.
+                const ButtonEdge edge = ClassifyButtonEdge(
+                    buttonEvent->Value(),
+                    buttonEvent->HeldDuration(),
+                    state.isDown);
                 bool isBusy = _isRecordingMotion || (_testingMotionIndex >= 0);
                 bool completedRelease = false;
                 float releasedPressDuration = 0.0f;
                 if (isBusy) {
-                    if (buttonEvent->IsDown()) state.isDown = true;
-                    else if (buttonEvent->IsUp()) state.isDown = false;
+                    if (edge == ButtonEdge::kDown) state.isDown = true;
+                    else if (edge == ButtonEdge::kUp) state.isDown = false;
                     continue; // Ignora o processamento de macros/callbacks para este evento de botão
                 }
                 // Estado anterior ao evento: só a transição real
@@ -1370,7 +1378,7 @@ namespace PluginLogic {
                 const bool wasDown = state.isDown;
                 const bool isGamepadDevice =
                     buttonEvent->GetDevice() == RE::INPUT_DEVICE::kGamepad;
-                if (buttonEvent->IsDown()) {
+                if (edge == ButtonEdge::kDown) {
                     if (!state.isDown) {
                         state.lastDownTime = now;
                         state.isPressFired = false;
@@ -1403,12 +1411,19 @@ namespace PluginLogic {
                         }
                     }
                 }
-                else if (buttonEvent->IsUp()) {
+                else if (edge == ButtonEdge::kUp) {
                     if (state.isDown) {
                         releasedPressDuration =
                             std::chrono::duration<float>(
                                 now - state.lastDownTime).count();
                         completedRelease = true;
+                        if (ActionMenuUI::showDebugLogs &&
+                            buttonEvent->HeldDuration() <= 0.0f) {
+                            logger::info(
+                                "[Input] key {} released after {} ms (reported held 0)",
+                                id,
+                                static_cast<int>(releasedPressDuration * 1000.0f));
+                        }
                         for (auto& binding : _bindings) {
                             if (binding.activeHold) {
                                 bool mainReleased = (binding.combo.mainKey == id && (binding.combo.mainActionType == ActionState::kHold || binding.combo.mainActionType == ActionState::kPress));
@@ -1475,7 +1490,7 @@ namespace PluginLogic {
                         releasedPressDuration,
                         now);
                 }
-                else if (buttonEvent->IsHeld() && !buttonEvent->IsDown()) {
+                else if (edge == ButtonEdge::kHeld) {
                     // Eventos de repetição: completam passos Hold.
                     RunSequenceEvent(id, KeyEdge::kHeld, isGamepadDevice, now);
                 }
@@ -1484,7 +1499,7 @@ namespace PluginLogic {
                 // genérico, sem alterar os flags de KeyState (R4).
                 ProcessEdgeTriggers(
                     id,
-                    buttonEvent->IsDown() && !wasDown,
+                    edge == ButtonEdge::kDown && !wasDown,
                     completedRelease,
                     now);
 
@@ -1574,7 +1589,10 @@ namespace PluginLogic {
                     }
                 }
 
-                if (buttonEvent->IsUp()) state.usedAsModifier = false;
+                // Todo evento não pressionado limpa a marca: cobre o IsUp()
+                // antigo (valor 0, tempo > 0, mesmo com a tecla já solta) e a
+                // soltura de um único frame (tempo 0).
+                if (edge == ButtonEdge::kUp || edge == ButtonEdge::kNone) state.usedAsModifier = false;
             }
         }
 

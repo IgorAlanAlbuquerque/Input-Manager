@@ -416,3 +416,29 @@ TEST_CASE("Matcher diagnostics: abort reason is recorded only when enabled") {
           messages.front().find("'S_PC_SEQ' aborted at step 2") != std::string::npos);
     CHECK(d.matcher.TakeDiagnostics().empty());
 }
+
+TEST_CASE("Matcher (002): one-frame Tap as first step of [Tap E, Hold E] completes") {
+    Recorder r;
+    SetTapHold(r.matcher);
+    r.Down(kE, 0);
+    r.Up(kE, 34);  // soltura de 1 frame, agora entregue ao reconhecedor
+    r.Down(kE, 100);
+    const auto fired = r.Key(kE, KeyEdge::kHeld, 450);
+    CHECK_EQ(Count(fired, Kind::kFire, "S_PC_SEQ"), 1);
+    const auto released = r.Key(kE, KeyEdge::kUp, 500);
+    CHECK_EQ(Count(released, Kind::kRelease, "S_PC_SEQ"), 1);
+}
+
+TEST_CASE("Matcher (002): one-frame Press as last step fires once and releases once (FR-005)") {
+    Recorder r;
+    r.matcher.SetSequences(
+        { Def("S_PC_SEQ", { Tap(kE), SequenceStep{ kR, kStepStatePress, 1 } }) },
+        { kE, kR },
+        {});
+    r.Down(kE, 0);
+    r.Up(kE, 80);
+    r.Down(kR, 150);
+    r.Up(kR, 184);  // Press de 1 frame
+    CHECK_EQ(Count(r.all, Kind::kFire, "S_PC_SEQ"), 1);
+    CHECK_EQ(Count(r.all, Kind::kRelease, "S_PC_SEQ"), 1);
+}
